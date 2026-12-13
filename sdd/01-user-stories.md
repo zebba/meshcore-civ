@@ -87,9 +87,11 @@ der Einsatzstelle, abgestellter Anhänger) geht die Meldung in eine
   feste, dem Gerät zugeordnete Kennung, z. B. `odue2455`, `ohaa8600`.
   Die Firmware transportiert sie als opake 8 Byte; Auflösung der Liste
   und Bedeutung der Ziffern liegen bei Verwaltung/Empfänger (Artefakt 02).
-- **[A5] Funkplanung (Planung):** Es wird voraussichtlich **868 MHz**
-  (1-%-Subbänder) genutzt werden; genaue Frequenz und Preset (SF/BW/CR)
-  stehen noch aus (D7). In der Zielgruppe (logischer MeshCore-Gruppenkanal)
+- **[A5] Funkplanung (entschieden):** Preset **869,6118 MHz / 62,5 kHz /
+  SF8 / CR8 (4/8) / 22 dBm** – liegt im 869,4–869,65-MHz-Subband mit
+  **10 % Duty Cycle (360 s/h je Sender)**. Die frühere 868-MHz/1-%-
+  Planungsannahme ist damit ersetzt. Sendeleistung/Antenne gegen die
+  Subband-ERP-Grenze prüft Artefakt 03. In der Zielgruppe (logischer MeshCore-Gruppenkanal)
   sind **bis zu ~50 Nodes** absehbar (Größenordnung des Betreibers, kein
   festes Limit). **Maßgeblich ist dabei nicht der logische Kanal:** Rechtlich
   zählt das Duty-Cycle-Budget **je physischem Sender** (jedes Sendegerät,
@@ -226,8 +228,15 @@ der Einsatzstelle, abgestellter Anhänger) geht die Meldung in eine
 - [ ] Nach jeder Sendung werden Referenzposition und Zeitmarken auf die
       gesendeten Werte zurückgesetzt.
 - [ ] Ist das Delta bei langsamer Bewegung trotz `T_min` noch nicht erreicht,
-      wird **nicht** unbegrenzt gewartet, sondern spätestens nach dem
-      zeitgesteuerten Intervall gesendet (Stillstands-/Maximalfall, US-04).
+      wird **nicht** unbegrenzt gewartet: Spätestens nach `T_move_max`
+      (konfigurierbares **Bewegungs-Höchstintervall, Richtwert 15 min**)
+      wird auch in Bewegung zeitgesteuert gesendet. Das ist eine
+      Obergrenze (Heartbeat im Stau/Schleichfahrt), **kein** Festintervall –
+      das Delta darf weiterhin früher auslösen. Für konzentrierte Flotten
+      kann der Verwalter per `T_min`/`max_msgs_h` (US-21) gezielt ein
+      reines 10–15-min-Raster erzwingen; das vergrößert die Positionslücken
+      bei Tempo bewusst (15 min ≙ 20 km bei 80 km/h) und ist als
+      Betriebsart-, nicht als Default-Einstellung zu dokumentieren.
 - [ ] Alle Parameter (Profil-Anker, Budget `N` bzw. `T_min`, Mindest-Delta)
       sind Konfiguration (US-06), der wirksame Wert lokal abfragbar
       (US-12) – keine im Code festzurrenden Konstanten. Zahlenwerte: §7, D7.
@@ -251,11 +260,12 @@ der Einsatzstelle, abgestellter Anhänger) geht die Meldung in eine
       GPS-Jitter im Stand, den die Momentan-SOG allein nicht liefern würde;
       ein kurzer Halt (z. B. Ampel) löst **keinen** Moduswechsel aus.
 - [ ] Im Stillstand wechselt das Gerät in die **zeitgesteuerte Variante**:
-      Es meldet alle `T_stat` (**Default-Richtwert 20 min**, konfigurierbar)
+      Es meldet alle `T_stat` (**Default-Richtwert 30 min**, konfigurierbar;
+      bei 50 Nodes in einem Repeater-Bereich ggf. 60 min, §7 Flottenlast)
       mit aktueller Position und SOG ≈ 0 – unabhängig vom Positions-Delta.
       Die Stillstands-Takte sind an den node-individuellen Offset (US-13)
       verankert, damit eine Flotte parkender Fahrzeuge nicht gemeinsam auf
-      der 20-min-Grenze sendet.
+      der 30-min-Grenze sendet.
       Das Verlassen des Stillstands wird schneller erkannt als ein volles
       Fenster (laufende Distanz/SOG gegen die Stillstands-Mitte, US-10).
 - [ ] Beim **Losbewegen** kehrt es in den Delta-Modus (US-03) zurück und
@@ -301,8 +311,9 @@ der Einsatzstelle, abgestellter Anhänger) geht die Meldung in eine
       mindestens: die **Delta-Anker** (SOG → Delta, inkl. Deckel-Anker bei
       80 km/h), Mindest-Delta (Jitter-Boden), nutzbares Meldungs-Budget `N`
       (bzw. daraus `T_min` als Rate-Obergrenze, US-21) sowie Stillstands-
-      Fenster und -Schwelle (Mittelungs-Delta < 100 m) und `T_stat`
-      (Richtwert 20 min) (US-03/US-04). Konkrete CLI-Form gibt Artefakt 02 vor.
+      Fenster und -Schwelle (Mittelungs-Delta < 100 m), `T_move_max`
+      (Richtwert 15 min) und `T_stat` (Richtwert 30 min)
+      (US-03/US-04). Konkrete CLI-Form gibt Artefakt 02 vor.
 - [ ] Werte werden persistiert, beim Boot validiert; ungültige Werte
       (Anker nicht aufsteigend in SOG oder Delta, Budget ≤ 0, Mindest-Delta < 0,
       Intervalle/Fenster ≤ 0, ein `T_min` unter dem aus US-21 folgenden
@@ -324,8 +335,11 @@ der Einsatzstelle, abgestellter Anhänger) geht die Meldung in eine
       fixer Schwellwert, D7) wird nicht als aktuelle Position versendet.
 - [ ] Der Empfänger kann anhand des Fix-Zeitstempels (US-02) selbst bewerten,
       wie alt die Position ist.
-- [ ] Ob zusätzlich ein „kein Fix“-Status gemeldet wird, ist offen (Should,
-      D8) – v1-Default: nicht senden, nur lokal anzeigen (US-12).
+- [ ] **Kein „Kein-Fix“-Status über Funk (entschieden, D8):** Ohne gültigen
+      Fix wird **gar nichts** gesendet – auch kein Status-/Heartbeat-
+      Datagramm ohne Position. Der Zustand ist nur lokal sichtbar (US-12);
+      ein Empfänger erkennt „kein Fix“ am Ausbleiben von Meldungen über die
+      Grace-Frist hinaus (US-04).
 
 ### US-08 · Einschalten/Ausschalten und erkennbarer Tracking-Status
 
@@ -401,9 +415,11 @@ der Einsatzstelle, abgestellter Anhänger) geht die Meldung in eine
       gesendet und Referenzposition/Timer neu gesetzt – statt auf das
       nächste Delta oder `T_stat` zu warten.
 - [ ] Eine solche Sofortsendung darf das harte Mindestintervall `T_min`
-      (US-03) nicht unterschreiten; die Ausnahme „sofortiges erstes Senden
-      nach Aktivierung“ ist davon ausgenommen, weil noch kein Budget
-      verbraucht wurde. *Detailentscheidung ggf. D9.*
+      (US-03) nicht unterschreiten und es gibt **keinen Override** (D9).
+      Einzige Ausnahme ist die *allererste* Sendung nach Aktivierung: Es
+      gibt noch keine Vorgängersendung, deren Intervall sie verletzen
+      könnte. Danach gilt `T_min` auch für Bewegungs- und manuelle
+      Sofortsendungen.
 
 ### US-11 · „Position jetzt senden“ *(Should)*
 
@@ -414,9 +430,11 @@ der Einsatzstelle, abgestellter Anhänger) geht die Meldung in eine
 
 - [ ] Manueller Auslöser (CLI/Befehl) sendet einmalig sofort im konfigurierten
       Kanal – nur mit gültigem Fix (US-07), sonst Fehlermeldung lokal.
-- [ ] Manuelles Senden setzt den Intervall-Timer zurück (kein Doppelsenden
-      kurz hintereinander) und respektiert das Mindestintervall (US-13),
-      außer als explizit bestätigte Ausnahme – *Entscheidung D9*.
+- [ ] **Kein Override (entschieden, D9):** Manuelles Senden respektiert das
+      Mindestintervall `T_min` strikt (US-13). Ist es noch nicht abgelaufen,
+      wird lokal mit Restzeit abgelehnt (keine versteckte Warteschlange, kein
+      „trotzdem senden“ per Parameter/Bestätigung). Erfolgreiches manuelles
+      Senden setzt den Intervall-Timer zurück.
 
 ### US-12 · Lokaler Status und Diagnose *(Should)*
 
@@ -443,11 +461,17 @@ der Einsatzstelle, abgestellter Anhänger) geht die Meldung in eine
 
 **Akzeptanzkriterien**
 
-- [ ] Das Mindest-Sendeintervall `T_min` ist die harte Rate-Obergrenze aus
-      dem Duty-Cycle-Budget (US-21) und gilt für jeden Trigger (Delta,
-      zeitgesteuert, manuell – Ausnahme nur US-10/D9); eine Konfiguration
-      mit höherem Budget als dem gesetzlichen/technischen Maximum wird
-      abgelehnt (US-06). Bei der Budgetfestlegung zählt die **Flotte**:
+- [ ] Das **Mindestintervall `T_min`** ist die harte Untergrenze zwischen
+      zwei Meldungen desselben Geräts – unabhängig vom Delta-Profil ein
+      eigenes, betreiberseitig festes Limit: `T_min = max(gesetzliches
+      Minimum aus Preset/Paket/Duty Cycle, flottengeplantes Minimum)`
+      (US-21; konfiguriert als `max_msgs_h`, Artefakt 02 §6.1). Es gilt für
+      jeden Trigger (Delta, zeitgesteuert, manuell – Ausnahme nur die
+      allererste Sendung ohne Vorgänger, US-10; kein Override, D9)
+      und bildet mit `T_move_max`/`T_stat` ein Intervallband
+      `[T_min … T_move_max]`; eine Konfiguration mit höherem Budget als dem
+      gesetzlichen/technischen Maximum wird abgelehnt (US-06). Bei der
+      Budgetfestlegung zählt die **Flotte**:
       50 Nodes × Profilrate × Flood-Weiterleitungen sind gegen Kanal- und
       Repeater-Budget zu rechnen (US-21/§7), nicht nur das Einzelgerät.
 - [ ] **Node-individueller Offset (initial):** Jedes Gerät legt bei der
@@ -705,10 +729,9 @@ der Einsatzstelle, abgestellter Anhänger) geht die Meldung in eine
       (inkl. Kennung, z. B. 8 Zeichen wie `odue2455`, plus Mesh-/Kanal-Overhead),
       Funkparameter (z. B. SF/BW/CR – die Firmware schätzt die Sendezeit
       bereits, `getEstAirtimeFor`), anwendbarer Duty Cycle des Bandes
-      (**geplant: 868 MHz mit 1 % = 36 s/h**, A5/D7; genaue Frequenz und
-      Preset SF/BW/CR in Artefakt 02). Zum Vergleich stand der
-      MeshCore-EU-Default 869,618 MHz im 10-%-Subband (360 s/h) – im
-      1-%-Band ist alles ein Zehntel davon (§7).
+      (**869,6118 MHz / 62,5 kHz, 10-%-Subband = 360 s/h**, A5/D7; SF/CR
+      des Presets noch offen). Band und Breite sind damit fixiert; die
+      SF-Wahl verändert die Airtime um mehr als eine Größenordnung (§7).
       Eine vorläufige Durchrechnung steht in §7. Achtung Blockpadding:
       Payloads bis 29 Byte kosten gleich viel Airtime, das 30. Byte springt
       auf den nächsten 16-Byte-Block (§7).
@@ -728,17 +751,19 @@ der Einsatzstelle, abgestellter Anhänger) geht die Meldung in eine
 - [ ] **Flotten-Rechnung (bis ~50 Nodes in der Zielgruppe, A5):** Artefakt 02
       enthält eine Aggregatbetrachtung, nicht nur das Einzelgerät:
       Meldungen/h der Flotte im jeweiligen Betriebszustand (Stillstand
-      20-min-Takt, Fuß, Stadt) × Airtime × mittlere Weiterleitungs-Hops,
+      30-min-Takt, Fuß, Stadt) × Airtime × mittlere Weiterleitungs-Hops,
       einmal als Belegung des **physischen Funkkanals** (Frequenz/Preset)
       im jeweiligen Hörbereich und einmal als Duty-Last **je physischem
       Sender** (v. a. eines Repeaters, der alle hört). Der logische
       MeshCore-Gruppenkanal ist dabei **keine** Kapazitätsgrenze: Aufteilung
       auf mehrere logische Kanäle bei gleichem Preset entlastet weder
       Medium noch Repeater (sie erreicht der Empfänger nur nicht – die
-      Luftschnittstelle schon). Beispiel SF8/1 %: 50 stillstehende Nodes ×
-      3/h = 150 Meldungen/h; ein alles hörender Repeater könnte davon nur
-      ≈93/h weiterleiten (36 s/h ÷ 0,386 s) – die Flotte wäre
-      repeater-limitiert, lange bevor ein Einzelgerät sein Limit erreicht.
+      Luftschnittstelle schon). Beispiel festes Preset SF8/CR8/10 %
+      (360 s/h, ≈0,509 s/Paket): 50 Nodes zu Fuß × 12/h = 600 Meldungen/h;
+      ein alles hörender Repeater könnte davon ≈707/h weiterleiten –
+      allein der Tracker fräße ≈85 % seines Budgets, im Stadt-Profil
+      (50/h je Node = 2.500/h) wäre
+      er deutlich überlastet, lange bevor ein Einzelgerät legal am Limit ist.
       Ergebnis ist eine **Planungstabelle nach Flottengröße und Topologie**
       (z. B. 10/25/50 Nodes je Hörbereich → zulässiges
       `T_stat`/`T_min`/Profil-Skalierung), aus der der Verwalter die Werte
@@ -780,25 +805,27 @@ Delta(v) = Profil(v)   Anker (SOG→Delta), dazwischen interpoliert, darüber ge
 Rate     = Delta(v)/v  implizite Zeit je Segment; Maximum über alle Anker ist die Profil-Rate
 N_max    = ⌊ Duty-Cycle-Sekunden/h ÷ Airtime je Paket ⌋    (je Gerät, US-21)
 T_min    = 3600 s / N  harte Rate-Obergrenze aus dem Budget (N ≤ N_max nach Nutzungsanteil)
+Bewegung: spätestens alle T_move_max = 15 min melden (Heartbeat-Obergrenze, US-03)
 Stillstand: Mittelungs-Fenster (15/30 min) Delta der Ø-Koordinate < 100 m →
-            zeitgesteuert alle T_stat = 20 min (US-04)
-Senden, wenn Delta(v) erreicht UND ≥ T_min vergangen (oder T_stat-Fälligkeit)
+            zeitgesteuert alle T_stat = 30 min (US-04)
+Senden, wenn Delta(v) erreicht UND ≥ T_min vergangen (oder T_move_max-/T_stat-Fälligkeit)
 ```
 
-**Abgleich Profil ↔ Duty Cycle** (Richtwerte, SF8-Default 386 ms):
+**Abgleich Profil ↔ Duty Cycle** (Richtwerte, festes Preset SF8/CR8
+≈509 ms):
 
-| Anker | Delta | implizit | Meldungen/h | Airtime/h | Anteil am 10-%-Budget | Anteil am 1-%-Budget |
-|---|---|---|---|---|---|---|
-| 6 km/h (Fuß) | 500 m | alle 300 s | 12 | ≈4,6 s | ≈1 % | ≈13 % |
-| 50 km/h (Stadt) | 1.000 m | alle 72 s | 50 | ≈19,3 s | ≈5 % | ≈54 % |
-| 50 km/h (Alternative) | 2.000 m | alle 144 s | 25 | ≈9,7 s | ≈3 % | ≈27 % |
-| 80 km/h (Deckel) | 5.000 m | alle 225 s | 16 | ≈6,2 s | ≈2 % | ≈17 % |
+| Anker | Delta | implizit | Meldungen/h | Airtime/h | Anteil am 360-s-Budget |
+|---|---|---|---|---|---|
+| 6 km/h (Fuß) | 500 m | alle 300 s | 12 | ≈6,1 s | ≈2 % |
+| 50 km/h (Stadt) | 1.000 m | alle 72 s | 50 | ≈25,4 s | ≈7 % |
+| 50 km/h (Alternative) | 2.000 m | alle 144 s | 25 | ≈12,7 s | ≈4 % |
+| 80 km/h (Deckel) | 5.000 m | alle 225 s | 16 | ≈8,1 s | ≈2 % |
 
-Das Profil kostet also selbst am „heißesten“ Anker (50/h) nur ≈5 % des
-10-%-Budgets des SF8-Defaults – das Duty-Cycle-Budget ist hier nicht der
-Engpass, sondern die **Kanal-/Flottenlast** (Einheiten × Flood). `T_min`
-greift erst bei langsamen Presets im 1-%-Band (z. B. SF10: Legal-Maximum
-≈28/h < 50/h → Budget dominiert und streckt die Abstände). Ob über den
+Das Profil kostet also selbst am „heißesten“ Anker (50/h) nur ≈7 % des
+360-s-Budgets – das Duty-Cycle-Budget ist hier nicht der Engpass,
+sondern die **Flottenlast** (Einheiten × Flood, s. u.). `T_min` wirkt
+daher primär als Flotten-/Nutzungsbegrenzung, nicht als Legalitätsschutz.
+Ob über den
 Ankern linear interpoliert wird, entscheidet Artefakt 02 (Vorschlag linear;
 Beispiel 30 km/h → ≈770 m, 65 km/h → ≈3.000 m).
 
@@ -819,24 +846,21 @@ Daten 26 B + GroupData-Kopf 3 B = 29 B Klartext → AES-Blockpadding auf 32 B
 
 > **Blockpadding ist der Hebel:** Jeder Payload bis 29 Byte kostet gleich viel
 > Airtime (32-Byte-Chiffretext). Das 30. Byte springt auf 48 Byte Chiffretext
-> (53 Byte roh; SF8-Airtime 386 ms → 468 ms, ≈ 18 % weniger Meldungen/h).
+> (53 Byte roh; feste-Preset-Airtime 509 ms → 640 ms, ≈26 % mehr Airtime bzw. ≈707 → ≈562 Meldungen/h).
 > **v1 bleibt daher ≤ 29 Byte.**
 
 Airtime nach LoRa-Standardformel (expliziter Header, CRC an, MeshCore-Präambel
 32 Symbole bei SF ≤ 8, sonst 16; am Gerät liefert `getTimeOnAir` den
-maßgeblichen Wert). **Geplant ist 868 MHz (1 % = 36 s/h, A5/D7)**; exakte
-Frequenz und Preset SF/BW/CR folgen in Artefakt 02. Die Tabelle zeigt zum
-Vergleich auch das 10-%-Subband des MeshCore-EU-Defaults (869,618 MHz /
-BW 62,5 / SF8 / CR 4:5, `docs/cli_commands.md`, 360 s/h) – dort ist alles
-×10. Maßgeblich für die Planung ist die 1-%-Spalte.
+maßgeblichen Wert). **Festgelegtes Preset: 869,6118 MHz / 62,5 kHz /
+SF8 / CR8 (4/8) / 22 dBm** – im 869,4–869,65-MHz-Subband mit 10 %
+Duty Cycle = **360 s/h je Sender** (ERP-Grenze des Subbands gegen
+Sendeleistung + Antenne in Artefakt 03 prüfen):
 
-| Preset (CR 4:5) | Airtime (37 B) | `N_max` @10 % | `N_max` @1 % |
-|---|---|---|---|
-| SF7 / BW62,5 | ≈ 214 ms | ≈ 1.690 /h | ≈ 170 /h |
-| **SF8 / BW62,5 (Default)** | **≈ 386 ms** | **≈ 930 /h** | **≈ 93 /h** |
-| SF9 / BW62,5 | ≈ 600 ms | ≈ 600 /h | ≈ 60 /h |
-| SF10 / BW62,5 | ≈ 1.282 ms | ≈ 280 /h | ≈ 28 /h |
-| SF11 / BW125 | ≈ 1.200 ms | ≈ 300 /h | ≈ 30 /h |
+| Paketgröße (festes Preset SF8/CR8) | Airtime | `N_max` @10 % (360 s/h) |
+|---|---|---|
+| **37 B (v1, 29 Byte Daten)** | **≈ 509 ms** | **≈ 707 /h** |
+| 41 B (mit Transport-Codes) | ≈ 542 ms | ≈ 665 /h |
+| 53 B (hypothetisch >29 Byte Daten) | ≈ 640 ms | ≈ 562 /h |
 
 Das sind **theoretische Legal-Maxima je Gerät**, wenn es sonst nichts sendet
 (Adverts, Chat, Weiterleitungen kosten ebenfalls Airtime – bei Repeatern
@@ -844,8 +868,8 @@ zusätzlich je Hop). Das Delta-Profil oben (max. ≈50/h am 50-km/h-Anker) bleib
 deutlich darunter; der Nutzungsanteil (US-21) begrenzt zusätzlich die
 Rate-Obergrenze für Konfigurationen, in denen das Profil sie reißen würde.
 
-**Flottenlast bei bis zu ~50 Nodes in einer Zielgruppe (868 MHz/1 %,
-SF8-Beispiel 37 B ≈ 0,386 s):** Addiert man die Profilraten der Flotte, ist
+**Flottenlast bei bis zu ~50 Nodes in einer Zielgruppe (festes Preset
+SF8/CR8, 37 B ≈ 0,509 s):** Addiert man die Profilraten der Flotte, ist
 nicht das Einzelgerät der Engpass, sondern der physische Funkkanal
 (Frequenz/Preset) im Hörbereich und das Budget weiterleitender Sender.
 Der logische MeshCore-Gruppenkanal begrenzt davon nichts – mehrere
@@ -853,23 +877,22 @@ logische Kanäle auf demselben Preset teilen sich Medium und Repeater:
 
 | Zustand (alle 50 Nodes) | Meldungen/h gesamt | Erstsendungs-Airtime | Last eines Repeaters, der alle hört* |
 |---|---|---|---|
-| Stillstand (20-min-Takt) | 150 | ≈58 s/h | ≈150 Weiterleitungen ≈161 % seines 36-s-Budgets |
-| Zu Fuß (12/h je Node) | 600 | ≈232 s/h | ≈645 % |
-| Stadt 50 km/h (50/h je Node) | 2.500 | ≈965 s/h (≈27 % der Kanalzeit) | praktisch unmöglich |
+| Stillstand (30-min-Takt) | 100 | ≈51 s/h | ≈100 Weiterleitungen ≈14 % seines 360-s-Budgets (60-min-Takt: ≈7 %) |
+| Zu Fuß (12/h je Node) | 600 | ≈305 s/h | ≈85 % |
+| Stadt 50 km/h (50/h je Node) | 2.500 | ≈1.272 s/h (≈35 % der Kanalzeit) | ≈353 % – praktisch unmöglich |
 
 \* Oberes Szenario „ein Repeater hört alle 50“: verteilte Topologien
 entspannen das, Konzentration an einer Einsatzstelle ist aber realistisch.
 Der node-individuelle Offset (US-13) verhindert Gleichzeitigkeit, **nicht**
  diese Aggregatlast. Konsequenz für Artefakt 02: Planungstabelle
-Flottengröße → zulässige Takte (US-21) – bei 50 Nodes in einem
-Repeater-Bereich ist z. B. der 20-min-Stillstandstakt zu verlängern oder
-das Profil zu skalieren. Mit langsameren Presets (SF11/BW125 ≈1,2 s) ist
-alles ~3× schärfer.
+Flottengröße → zulässige Takte (US-21) – im Stillstand ist das Szenario
+gut verträglich, zu Fuß bei Konzentration knapp (85 %), das Stadt-Profil
+wäre zu skalieren. (Andere SF/CR-Werte sind mit dem festen Preset nicht
+mehr vorgesehen.)
 
 > Offen für D7: Stadt-Anker 1 km vs. 2 km bei 50 km/h; Interpolationsregel;
-> Exakte 868-Frequenz und Preset (SF/BW/CR) festlegen;
 > Nutzungsanteil je nach Flottengröße; Mindest-Delta-Boden;
-> Stillstands-Fenster 15 vs. 30 min (Schwelle 100 m und `T_stat` 20 min als
+> Stillstands-Fenster 15 vs. 30 min (Schwelle 100 m, `T_move_max` 15 min und `T_stat` 30 min als
 > Richtwerte); Maximal-Fix-Alter (US-07).
 
 ## 8. Offene Entscheidungen
@@ -882,16 +905,16 @@ alles ~3× schärfer.
 | D2c | Details Empfänger-Stack? | **Entschieden:** Protokoll **MQTT** (AMQP nicht in v1); **Topic pro Einheit aus der Kennung** (`position/<Buchstaben>/<Ziffern>`, kompletter GeoJSON-Datensatz je Meldung, nur Empfängerkonvention, US-19); **Reihenfolge: GeoJSON (US-18) zuerst, Web-Karte (US-20) danach**. Stillstands-Mittelung als abgeleitete Schwerpunkt-Koordinate in Trace/Karte, Rohpunkte bleiben erhalten (US-15). Noch offen: QoS/Retain-Festlegung, welche ESP32-Variante (WLAN-fähig + LoRa)? Leaflet oder OpenLayers (Empfehlung v1: Leaflet)? Host-Implementierungssprache (Empfehlung: Python-Service ohne Build-Kette, läuft auf PC/RPi)? TLS/Zugangsdaten-Konzept für Broker? Trace-Details für Artefakt 02: Gap-Schwelle für den `MultiLineString`-Split und Exaktheit der Stillstands-Mittelung (Fenster/Properties). | Artefakt 02/03, US-15/18/19/20 |
 | D3 | Woher kommen SOG/COG/Genauigkeit? | **Entschieden: bestehendes Interface erweitern** (vom Betreiber bestätigt). Es gibt bereits `LocationProvider` mit konsistentem Snapshot `LastFix` (`getLastFix()`, Felder für Lat/Lon/Höhe/Sats/Zeit/FixMode). `MicroNMEA` 2.0.6 (im Build) liefert zusätzlich `getSpeed()` (Knoten×1000, aus RMC), `getCourse()` (Milligrad) und `getHDOP()` (Zehntel, 255=unbekannt) – `saveFix()` kopiert davon aber nur HDOP in den Guard-Pfad, nicht in den Snapshot. **Vorschlag:** `LastFix` um `speedKn1000` (`LONG_MIN`=unbekannt), `courseMilliDeg` (0–359999, `LONG_MIN`=unbekannt) und `hdop10` (255=unbekannt) ergänzen und in `saveFix()` füllen; Bestandprovider (Rak-I2C-Pfad) lassen die Sentinels stehen, bis ihr Treiber sie liefert. Keine neue Interface-Hierarchie nötig. Caveats: Speed/Kurs kommen aus der letzten RMC-, HDOP/Sats aus der letzten GGA-Sentence (Parser hält Zustand, bei 1 Hz praktisch kohärent); Kurs wird bei Stillstand anwendungsseitig als ungültig markiert (US-02), weil Empfänger dann 0/letzten Kurs liefern. Umsetzung Artefakt 03. | US-02, US-14, Artefakt 03 |
 | D4 | Senderkennung im Payload? | **Entschieden:** Stabile Kennung aus **4 Buchstaben + 4 Ziffern** (8 ASCII-Byte, z. B. `odue2455`, `ohaa8600`). Die Buchstaben sind ein **eindeutiger Index in einer Liste**, aus den **Ziffern werden weitere Informationen abgeleitet** – Auswertung/Listenpflege gehört zu Verwaltung/Empfänger (Artefakt 02 legt Bedeutung und Ablage der Liste fest), die Firmware konfiguriert/transportiert die Kennung nur als opake 8 Byte. Damit entfällt die PubKey-Präfix-Variante als Payload-ID (PubKey bleibt Geräteidentität der Firmware, ist aber nicht die Einheitenkennung im Datagramm). Der Empfänger-Host (US-09) darf zusätzlich eine Zuordnungstabelle Kennung → Anzeigename pflegen – der Kanal-Index im Companion-Frame ist dafür **keine** Senderkennung (er bezeichnet nur den Kanal am Empfänger-Node). | US-02/09, US-21 |
-| D5 | Weitere Felder: Fix-Zeitstempel, Höhe, Akku, Satelliten/Fixmodus, Tank/Generatorwerte? | Zeitstempel: **entschieden Must, als Unix-Zeitstempel** (`uint32`, Sekunden seit Epoch, little-endian, **UTC**) im Funk-Payload – kompakt (4 Byte) und zeitzonenfrei eindeutig; `0` = unbekannt/ Uhr nicht gesetzt (Artefakt 02). **Kein Atom-/ISO-Text über Funk** (wäre ~20 Byte und sprengte das 29-Byte-Budget); die ISO-8601/RFC-3339-UTC-Darstellung (US-18, z. B. `2026-12-10T21:30:00Z`) erzeugt erst der Empfänger-Host, lokale Zeitzone ist reine Anzeige-Konvention dort. **Höhe/Satelliten: nicht in v1** (primär bodengebunden, Betreiber-Entscheid; Satelliten bleiben intern im Provider/Guard). **Stattdessen relevant:** Tankinhalt (%) für **alle Kraftstofffahrzeuge und Generatoren** sowie abgegebene Leistung (kVA) nur für Generatoren (US-16, je Feld unabhängig gültig/Sentinel). **Budget:** Datenpayloads bis 29 Byte kosten gleich viel Airtime (AES-Block 32 B); Basis 26 Byte lässt **3 Byte ohne Airtime-Kosten frei** – Referenzbelegung Tank 1 Byte + Leistung 2 Byte (Sentinel=unbekannt, niemals 0). Das 30. Byte springt auf den nächsten Block (+16 B roh, ≈18–21 % mehr Airtime) und bleibt v1 tabu. | Payload-Design, US-16 |
+| D5 | Weitere Felder: Fix-Zeitstempel, Höhe, Akku, Satelliten/Fixmodus, Tank/Generatorwerte? | Zeitstempel: **entschieden Must, als Unix-Zeitstempel** (`uint32`, Sekunden seit Epoch, little-endian, **UTC**) im Funk-Payload – kompakt (4 Byte) und zeitzonenfrei eindeutig; `0` = unbekannt/ Uhr nicht gesetzt (Artefakt 02). **Kein Atom-/ISO-Text über Funk** (wäre ~20 Byte und sprengte das 29-Byte-Budget); die ISO-8601/RFC-3339-UTC-Darstellung (US-18, z. B. `2026-12-10T21:30:00Z`) erzeugt erst der Empfänger-Host, lokale Zeitzone ist reine Anzeige-Konvention dort. **Höhe/Satelliten: nicht in v1** (primär bodengebunden, Betreiber-Entscheid; Satelliten bleiben intern im Provider/Guard). **Stattdessen relevant:** Tankinhalt (%) für **alle Kraftstofffahrzeuge und Generatoren** sowie abgegebene Leistung (kVA) nur für Generatoren (US-16, je Feld unabhängig gültig/Sentinel). **Budget:** Datenpayloads bis 29 Byte kosten gleich viel Airtime (AES-Block 32 B); Basis 26 Byte lässt **3 Byte ohne Airtime-Kosten frei** – Referenzbelegung Tank 1 Byte + Leistung 2 Byte (Sentinel=unbekannt, niemals 0). Das 30. Byte springt auf den nächsten Block (+16 B roh, beim festen Preset SF8/CR8 ≈26 % mehr Airtime) und bleibt v1 tabu. | Payload-Design, US-16 |
 | D6 | Kanal-Auswahl & Konfig-Weg? | **Weg entschieden:** Konfiguration über die bestehende Companion-CLI als **einzelne `set trk.<param> <wert>` / `get trk…`-Kommandos** (lokal seriell, Muster wie die vorhandenen `set …`-Kommandos in `MyMesh::handleCommand`); persistiert in den Companion-Prefs (internes JSON-ähnliches `ConfigSerializer`-Format). **Kein JSON-Blob auf das Gerät** (serielle CLI: 80-Zeichen-Zeilenpuffer) – JSON existiert nur hostseitig als Fleet-Konfiguration und wird per Provisioning-Schritt in `set`-Folgen übersetzt + per `get` verifiziert (Details Artefakt 02 §6.1 / 03). **Kanal wird mit-provisioniert:** erst `CMD_SET_CHANNEL` (Name + Zufalls-Secret, freier Slot via `CMD_GET_CHANNEL`-Enumeration) auf Sender *und* Empfänger, dann `channel_idx` darauf setzen; Firmware führt den Index, das Provisioning löst per Name auf. Offen bleibt nur: exakte Schlüssel, Remote-CLI erlaubt ja/nein. | US-05/06, Artefakt 03 |
-| D7 | Konkrete Zahlen & Guards? | **Geplant: 868 MHz (1 %)** – genaue Frequenz/Preset (SF/BW/CR) noch zu wählen (Artefakt 02). **Flotte: bis ~50 Nodes in der Zielgruppe** als Planungsannahme (maßgeblich je Hörbereich/Repeater, A5); **node-individueller Initial-Offset ist Must** (US-13, Mechanismus Artefakt 03). **Richtwerte übernommen** (§7): Delta-Anker 6 km/h→500 m, 80 km/h→5 km; **Stadt-Anker offen: 1 km vs. 2 km bei 50 km/h**. Stillstand über Ø-Koordinaten-Fenster (15/30 min offen) mit <100 m als Richtwert, `T_stat`-Richtwert 20 min – bei 50 Nodes in einem Repeater-Bereich ggf. zu verlängern (§7 Flottenlast). **Vorläufig gerechnet**: SF8-Beispiel ≈93/h @1 % theoretisches Maximum je Gerät; Flottenaggregat ist der Engpass. Offen: exakte Frequenz/Preset, Nutzungsanteil & Profil-Skalierung nach Flottengröße, Interpolationsregel, Mindest-Delta-Boden, Maximal-Fix-Alter (US-07), Glättung (US-03). | Artefakt 02, US-03/04/07/13/21 |
-| D8 | „Kein Fix“-Heartbeat senden? | (a) nicht senden (v1-Default). (b) Status-Datagramm ohne Position im Stillstands-Intervall. | US-07/04 |
-| D9 | Manuelles Senden vs. Mindestintervall? | Auslöser respektiert Mindestintervall strikt, oder „Jetzt“ bedeutet wirklich jetzt (mit Warnhinweis). | US-11/13 |
+| D7 | Konkrete Zahlen & Guards? | **Preset entschieden: 869,6118 MHz / 62,5 kHz / SF8 / CR8 / 22 dBm** (10-%-Subband, 360 s/h; ≈509 ms/Paket → ≈707/h Legal-Maximum, §7). **Flotte: bis ~50 Nodes in der Zielgruppe** als Planungsannahme (maßgeblich je Hörbereich/Repeater, A5); **node-individueller Initial-Offset ist Must** (US-13, Mechanismus Artefakt 03). **Richtwerte übernommen** (§7): Delta-Anker 6 km/h→500 m, 80 km/h→5 km; **Stadt-Anker offen: 1 km vs. 2 km bei 50 km/h**. Stillstand über Ø-Koordinaten-Fenster (15/30 min offen) mit <100 m als Richtwert, `T_move_max`-Richtwert 15 min in Bewegung, `T_stat`-Richtwert 30 min im Stillstand – bei 50 Nodes in einem Repeater-Bereich ggf. auf 60 min zu verlängern bzw. per `T_min` ein reines 10–15-min-Raster zu erzwingen (§7 Flottenlast, US-03). **Gerechnet (festes Preset)**: ≈707/h @10 % theoretisches Maximum je Gerät; Flottenaggregat (v. a. Stadt-Profil bei Konzentration) ist der Engpass. Offen: Nutzungsanteil & Profil-Skalierung nach Flottengröße, Interpolationsregel, Mindest-Delta-Boden, Maximal-Fix-Alter (US-07), Glättung (US-03). | Artefakt 02, US-03/04/07/13/21 |
+| D8 | „Kein Fix“-Heartbeat senden? | **Entschieden: Ohne GPS-Fix wird gar nichts gesendet** – weder Position noch Status/Heartbeat-Datagramm (v1). Sichtbarkeit nur lokal (US-12); Empfänger erkennt Ausfall über Grace-Frist (US-04). | US-07/04 |
+| D9 | Manuelles Senden vs. Mindestintervall? | **Entschieden: kein Override.** Manueller Trigger respektiert `T_min` strikt; vorher Ablehnung lokal mit Restzeit. Einzige Ausnahme: allererste Sendung nach Aktivierung (keine Vorgängersendung). | US-10/11/13 |
 | D10 | Daten­typ (16 Bit)? | **Entschieden (Entwicklung): `0xFF01`.** Jedes `PAYLOAD_TYPE_GRP_DATA`-Datagramm trägt einen 16-Bit-`data_type` als **Anwendungs-Kennung** (Firmware transportiert ihn nur, der Empfänger-Host filtert danach – ohne ihn würden sich fremde GroupData-Anwendungen gegenseitig stören). **Entwicklung:** eigener Wert aus dem Dev-Bereich `FF00–FFFE`, festgesetzt auf **`0xFF01`** (nicht `0xFFFF` = generischer Dev-Namespace). Die Größe (2 Byte) ist in der 29-Byte-Rechnung (§7) bereits enthalten, der konkrete Wert kostet nichts. **Später:** offizieller Bereich `0100–FEFF` per PR in `docs/number_allocations.md` registrieren, sobald eine lauffähige Demo existiert (wie MeshTrax `0170`, meshseq `0180` u. a.). | Artefakt 02 |
 
 ## 9. Nächste Schritte
 
-1. Annahmen A1–A5 und Entscheidungen D1–D10 im Review schließen (offen u. a. D2c-Reste, D3, D6–D9). Entschieden: D1, D2, D2b, D4, D5, D10 und MQTT (Teil von D2c).
+1. Annahmen A1–A5 und Entscheidungen D1–D10 im Review schließen (offen u. a. D2c-Reste, D6-Rest, D7). Entschieden: D1, D2, D2b, D3, D4, D5, D8, D9, D10 und MQTT (Teil von D2c).
 2. Artefakt 02: **erstellt (Draft v0.1, [02-protocol-spec.md](./02-protocol-spec.md))** – Payload-Layout (`0xFF01`, 29 Byte), Konfigurationsmodell, GeoJSON-Schema, MQTT-Topics je Kennung, Host-Dekodierung inkl. Testvektoren. Duty-Cycle-Rechnung bleibt in §7/US-21 und wird mit Preset-Festlegung (D7) finalisiert. Nächster Schritt: Review von 02, dann Artefakt 03.
 3. Artefakt 03: Integrationsdesign (Provider-Erweiterung, GPS-Betriebsart, Persistenz, CLI).
 4. Umsetzung mit Tests gegen die Akzeptanzkriterien oben.
