@@ -65,8 +65,10 @@ Speed Knoten×1000 → km/h×10, HDOP unverändert (Zehntel).
 
 ## 5. Sende- und Gültigkeitsregeln (Sender)
 
-1. **Nur mit gültigem Fix senden** (US-07): kein Payload mit Sentinel-Koordinaten,
-   kein Senden ohne Fix. Zeitstempel 0 ist zulässig, dann `time_valid = 0`.
+1. **Nur mit gültigem Fix senden** (US-07, D8): kein Payload mit
+   Sentinel-Koordinaten, kein Senden ohne Fix und in v1 auch **kein**
+   Status-/Heartbeat-Datagramm ohne Position. Zeitstempel 0 ist zulässig,
+   dann `time_valid = 0`.
 2. **Kurs:** `0xFFFF` + Flag 0, wenn Kurs unbekannt **oder** die (geglättete)
    Geschwindigkeit unter der konfigurierten Kurs-Schwelle liegt (Stillstand,
    US-02). Der Empfänger leitet keinen Kurs aus der Segmentrichtung ab.
@@ -80,6 +82,10 @@ Speed Knoten×1000 → km/h×10, HDOP unverändert (Zehntel).
 5. **Trigger** (Delta-Profil, `T_min`, Stillstand, Offset/Jitter) sind in
    [01-user-stories.md](./01-user-stories.md) US-03/US-04/US-13 festgelegt und
    hier nicht wiederholt; diese Spec legt nur die Codierung fest.
+6. **Manueller Trigger ohne Override (D9):** Ein manueller Sende-Befehl
+   respektiert `T_min` strikt; vor Ablauf wird er lokal mit Restzeit
+   abgelehnt (kein Parameter/Bestätigungs-Override). Einzige Ausnahme ist die
+   allererste Sendung nach Aktivierung ohne Vorgängersendung (US-10).
 
 ## 6. Konfiguration
 
@@ -145,10 +151,12 @@ gelten darf, entscheidet Artefakt 03 (Sicherheitsentscheidung).
 | `delta_a2_v_kmh` / `delta_a2_m` | Anker 2 (Stadt) | 50 / 1000 (Alternative 2000, D7) |
 | `delta_a3_v_kmh` / `delta_a3_m` | Anker 3 (Deckel) | 80 / 5000 |
 | `min_delta_m` | Jitter-Boden | 50 (Vorschlag, D7) |
-| `max_msgs_h` | nutzbares Budget `N` → `T_min = 3600/N` (US-21) | aus US-21-Tabelle je Preset/Flotte (Platzhalter: Profil-Maximum) |
+| `max_msgs_h` | nutzbares Budget `N` → `T_min = 3600/N` (US-21) | aus US-21-Tabelle je Preset/Flotte (Platzhalter: Profil-Maximum 50/h → 72 s) |
+| `min_interval_s` | *abgeleitet* aus `max_msgs_h` (Anzeige/Status, US-12): hartes Mindestintervall zwischen Meldungen desselben Geräts, `max(gesetzliches Minimum, Flottenvorgabe)`; kein separater Konfigurationswert | z. B. 72 s bei 50/h; konzentrierte Flotten höher (bis `t_move_max_s`) |
 | `stat_window_s` | Mittelungsfenster Stillstand | 1800 (30 min; 900 offen, D7) |
 | `stat_avg_max_m` | Stillstands-Schwelle Ø-Koordinate | 100 |
-| `t_stat_s` | Stillstands-Takt | 1200 (20 min, Richtwert) |
+| `t_move_max_s` | Bewegungs-Höchstintervall: spätestens alle X s in Bewegung senden, auch ohne Delta (US-03) | 900 (15 min, Richtwert) |
+| `t_stat_s` | Stillstands-Takt (seltener als `t_move_max_s`) | 1800 (30 min, Richtwert; konzentrierte Flotten ggf. 3600) |
 | `max_fix_age_s` | Fix darf nicht älter sein (US-07) | 120 (Vorschlag, D7) |
 | `course_min_kmh` | Kursunterdrückung darunter (§5.2) | 1,0 (Vorschlag) |
 
@@ -333,7 +341,8 @@ Erwartet: `kennung=ohaa8600`, `[13.545, 53.5195]`, `course_deg=null`
 
 - D6: Kanalwahl per Index (hier angenommen) vs. Name; CLI-Syntax → Artefakt 03
 - D7: konkrete Default-Zahlen der §6.1-Vorschläge, Profil-Skalierung nach
-  Flottengröße, finales Preset (ändert nur Airtime/`N_max`, nicht das Layout)
+  Flottengröße; Preset ist fixiert (**869,6118 MHz / 62,5 kHz / SF8 / CR8 /
+  22 dBm**, 10-%-Subband, ≈509 ms/Paket → `N_max` ≈707/h, s. 01 §7)
 - D2c: QoS/Retain final, Broker-TLS, Host-Sprache/ESP32-Variante, `trace_gap_s`
   und Exaktheit der Stillstands-Mittelung, `retention_days`
 - Artefakt 03: Offset-Ableitung (Hash vs. persistierte Zufallszahl),
